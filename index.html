@@ -477,15 +477,26 @@ const startFree=async()=>{if(FREE.state==='loading'||FREE.state==='ready')return
   FREE.state='ready';try{localStorage.setItem('bbFreeOn','1')}catch(e){}}
  catch(e){FREE.state='error';FREE.err=/fetch|network|Failed/i.test(String(e))?'Download failed – check the internet connection and try again.':'This device could not start the free AI teacher ('+String(e&&e.message||e).slice(0,100)+').'}
  paintFree();paintSvc();drawChat()};
-const freeSample=async(input,opts={})=>{if(FREE.state!=='ready')throw{code:'needs_download'};if(opts.images&&opts.images.length)throw{code:'no_images'};
- const messages=typeof input==='string'?[{role:'user',content:input}]:input;
+/* Free photo reading: Tesseract OCR (English + Malayalam + Hindi + Tamil) runs in the browser, then the text goes to the free AI. */
+const OCR={worker:null,langs:''};
+const loadScript=src=>new Promise((res,rej)=>{if([...document.scripts].some(s=>s.src===src))return res();const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('network'));document.head.appendChild(s)});
+const ocrLangs=()=>['eng',({Malayalam:'mal',Manglish:'mal',Hindi:'hin',Tamil:'tam'})[S.lang]].filter(Boolean).join('+');
+const ocrRead=async blob=>{await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js');
+ const want=ocrLangs();if(!OCR.worker||OCR.langs!==want){if(OCR.worker)await OCR.worker.terminate().catch(()=>{});
+  OCR.worker=await window.Tesseract.createWorker(want.split('+'),1,{logger:m=>{if(m&&m.status&&location.hash==='#learn')status('📷 Reading the photo… '+(m.status.includes('recogniz')?Math.round((m.progress||0)*100)+'%':''))}});OCR.langs=want}
+ const r=await OCR.worker.recognize(blob);return String(r.data&&r.data.text||'').replace(/[ \t]+/g,' ').replace(/\n{3,}/g,'\n\n').trim()};
+const freeSample=async(input,opts={})=>{if(FREE.state!=='ready')throw{code:'needs_download'};
+ let messages=typeof input==='string'?[{role:'user',content:input}]:input.map(m=>({...m}));
+ if(opts.images&&opts.images.length){let txt='';for(let i=0;i<opts.images.length;i++){let t='';try{t=await ocrRead(opts.images[i])}catch(e){throw{code:'ocr_failed'}}txt+=`\n--- Text read from photo ${i+1} ---\n${t}`}
+  if(txt.replace(/---[^\n]*---/g,'').replace(/\s/g,'').length<12)throw{code:'ocr_empty'};
+  status('');const last=messages[messages.length-1];last.content=last.content+'\n\n(The photo was converted to text by an OCR reader. Pictures and diagrams are not included; small reading mistakes are possible.)'+txt.slice(0,6000)}
  const onAbort=()=>{try{FREE.engine.interruptGenerate()}catch(e){}};if(opts.signal)opts.signal.addEventListener('abort',onAbort);
  try{const r=await FREE.engine.chat.completions.create({messages:[{role:'system',content:'You are a kind, careful school teacher for Indian children. Answer correctly, simply and safely for the student\'s class. If you are not sure, say so honestly.'},...messages],max_tokens:opts.modelTier==='complex'?2500:opts.modelTier==='default'?1500:700,temperature:0.3});
   if(opts.signal&&opts.signal.aborted)throw{name:'AbortError'};const text=r.choices[0].message.content||'';if(opts.onText)opts.onText({text,delta:text});return{text,truncated:r.choices[0].finish_reason==='length'}}
  finally{if(opts.signal)opts.signal.removeEventListener('abort',onAbort)}};
-freeSample.limits=async()=>({images:false});freeSample.free=true;
+freeSample.limits=async()=>({images:true});freeSample.free=true;
 const freeBox=()=>{if(!(SVC.ai&&SVC.ai.free))return'<div id="freebox" hidden></div>';const s=FREE.state;return`<div class="freebox" id="freebox">${
- s==='ready'?'<b>🧠 Free mini AI teacher is on</b><small>Runs on this device – free, private. It is small, so it can make mistakes and works best in English. Photo reading is not available in free mode.</small>'
+ s==='ready'?'<b>🧠 Free mini AI teacher is on</b><small>Runs on this device – free, private. It is small, so it can make mistakes and works best in English. Photos are read by a free text reader – clear printed text works best; diagrams are not read.</small>'
  :s==='loading'?`<b>🧠 Getting the free AI teacher ready… ${FREE.pct}%</b><div class="fbar"><i style="width:${FREE.pct}%"></i></div><small>${esc(FREE.text)}</small><small>First time only: about 1 GB download. Keep this page open.</small>`
  :s==='unsupported'?'<b>🧠 Free AI teacher can\'t run on this device</b><small>It needs a recent computer or phone with WebGPU (latest Chrome or Edge). Quizzes and other pages still work.</small>'
  :s==='error'?`<b>🧠 Free AI teacher didn't start</b><small>${esc(FREE.err)}</small><button class="btn t" data-freeon>Try again</button>`
@@ -605,6 +616,7 @@ const ask=async(text,photo)=>{if(BUSY)return;const arr=chat(),prof=JSON.parse(JS
  catch(e){const i=arr.indexOf(reply);if(i>-1)arr.splice(i,1);msg.skip=1;
   if(e&&e.name==='AbortError')arr.push({kind:'err',t:'⏹ Stopped. This question was not answered.'});
   else if(e&&e.code==='not_granted'){SVC.ai=null;arr.push({kind:'sys',t:SETUP})}
+  else if(e&&(e.code==='ocr_empty'||e.code==='ocr_failed'))arr.push({kind:'err',t:e.code==='ocr_empty'?'📷 I couldn\'t read any text in this photo. Take a bright, close, straight photo of the printed question and try again.':'📷 The photo reader could not start (check the internet connection) – please try again.'})
   else if(e&&e.code==='needs_download')arr.push({kind:'sys',t:FREE.state==='unsupported'?'🧠 The free AI teacher can\'t run on this device. Please try a computer with the latest Chrome.':FREE.state==='loading'?'🧠 The free AI teacher is still getting ready ('+FREE.pct+'%). Please ask again in a moment.':'🧠 Tap "Turn on free AI teacher" (on the left) first. It is free; the first time it downloads about 1 GB.'})
   else arr.push({kind:'err',t:e&&e.code==='rate_limited'?'The AI teacher is busy right now. Please wait a minute and try again.':'Something went wrong reaching the AI teacher. Please try again.'})}
  done()};
@@ -796,7 +808,7 @@ const generate=async()=>{const b=bookFor();if(!b){EX.err='Please add your textbo
   if(!qs.length){EX.step='setup';EX.err='No questions passed the answer check. Please try again.';return paintEx()}
   qs.forEach((q,i)=>q.n=i+1);
   Object.assign(EX,{qs,removed,note:g.note||'',ans:{},idx:0,res:null,step:'practice',t0:Date.now(),meta:{book:b.book,ed:b.ed,verified:b.verified,ch:EX.ch==='__all'?'All chapters':EX.ch,sec:EX.sec,year:EX.year,sub:EX.sub}});paintEx();window.scrollTo(0,0)}
- catch(e){EX.step='setup';EX.err=e&&e.code==='needs_download'?'🧠 Please turn on the free AI teacher above first (one-time download).':e&&e.code==='no_images'?'📷 Chapter photos can\'t be read in free mode. Remove the photos and try again.':e&&e.code==='no_ai'?SETUP:e&&e.code==='rate_limited'?'The AI is busy. Please wait a minute and try again.':e&&e.code==='truncated'?'That paper was too long to finish. Please choose a smaller paper size.':e&&e.code==='not_granted'?SETUP:'Something went wrong while making the questions (network or AI error). Please try again.';paintEx()}};
+ catch(e){EX.step='setup';EX.err=e&&e.code==='ocr_empty'?'📷 No readable text was found in the chapter photos. Please take clearer photos.':e&&e.code==='ocr_failed'?'📷 The photo reader could not start. Check the internet and try again.':e&&e.code==='needs_download'?'🧠 Please turn on the free AI teacher above first (one-time download).':e&&e.code==='no_images'?'📷 Chapter photos can\'t be read in free mode. Remove the photos and try again.':e&&e.code==='no_ai'?SETUP:e&&e.code==='rate_limited'?'The AI is busy. Please wait a minute and try again.':e&&e.code==='truncated'?'That paper was too long to finish. Please choose a smaller paper size.':e&&e.code==='not_granted'?SETUP:'Something went wrong while making the questions (network or AI error). Please try again.';paintEx()}};
 
 const submit=async()=>{const qs=EX.qs;EX.step='marking';paintEx();
  const res={};let subj=[];
