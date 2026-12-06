@@ -451,7 +451,18 @@ P.help=()=>`<div class="top"><div><h1>Help & About Us</h1><p>How can we help you
 
 /* ---------- AI LEARNING ROOM (real services only, via the claude.ai platform — no API keys in this page) ---------- */
 const SVC={ai:undefined,tts:undefined,dict:undefined,img:false};
-const useCap=async n=>{for(let i=0;i<30&&!(window.claude&&window.claude.use);i++)await new Promise(r=>setTimeout(r,100));
+/* Outside claude.ai the page uses its own secure backend (/api/ai). The API key stays on the server. */
+const b64=blob=>new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(String(f.result).split(',')[1]);f.onerror=rej;f.readAsDataURL(blob)});
+const backendSample=async()=>{try{const r=await fetch('/api/ai',{method:'GET',cache:'no-store'});if(!r.ok)return null;const j=await r.json();if(!j.ok)return null}catch(e){return null}
+ const s=async(input,opts={})=>{const messages=typeof input==='string'?[{role:'user',content:input}]:input;
+  const images=[];for(const b of (opts.images||[]).slice(0,3))images.push({type:b.type||'image/jpeg',data:await b64(b)});
+  let r;try{r=await fetch('/api/ai',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages,images,tier:opts.modelTier||'default'}),signal:opts.signal})}
+  catch(e){if(e&&e.name==='AbortError')throw e;throw{code:'network'}}
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw{code:j.code==='no_key'?'not_granted':j.code||'error'};
+  if(opts.onText&&j.text)opts.onText({text:j.text,delta:j.text});return{text:j.text||'',truncated:!!j.truncated}};
+ s.limits=async()=>({images:true});return s};
+const useCap=async n=>{if(!/claude\.ai$|claudeusercontent|claude\.site/.test(location.hostname)&&!(window.claude&&window.claude.use)){await new Promise(r=>setTimeout(r,300));if(!(window.claude&&window.claude.use))return n==='sample'?backendSample():null}
+ for(let i=0;i<30&&!(window.claude&&window.claude.use);i++)await new Promise(r=>setTimeout(r,100));
  try{return (await window.claude.use(n))??null}catch(e){return null}};
 let STATE='idle',LISTEN=false,DICT='',PARTIAL='',MICDENIED=false,BUSY=false,CTRL=null,PHOTO=null,SPEAK_ID=0,TTS_OFF=false,MSG='';
 const svcReady=Promise.all([useCap('sample'),useCap('tts'),useCap('dictation')]).then(async([a,t,d])=>{
