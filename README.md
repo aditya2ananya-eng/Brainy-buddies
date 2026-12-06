@@ -5,7 +5,13 @@ A kids learning website (KG–Class 12): AI Learning Room, Quiz Arena, Daily Cha
 - Public site (no AI): https://aditya2ananya-eng.github.io/Brainy-buddies/
 - Full site with AI: deploy this repository on Vercel (see below).
 
-## Turning on the AI (Vercel)
+## Free AI teacher (default, no cost)
+On the public site the AI teacher runs **inside each visitor's browser** using a small open-source model
+(Qwen2.5-1.5B-Instruct via WebLLM). No API key, no server cost, and children's questions stay on their device.
+Needs a device with WebGPU (recent Chrome/Edge); first use downloads about 1 GB, then it is cached.
+It is small, so it can make mistakes, works best in English, and cannot read photos.
+
+## Optional: stronger paid AI (Vercel)
 1. Create an Anthropic API key at console.anthropic.com (set a monthly spend limit there).
 2. On vercel.com, import this repository.
 3. In Project → Settings → Environment Variables add `ANTHROPIC_API_KEY` with your key, then Deploy.

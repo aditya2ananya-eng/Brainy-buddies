@@ -160,6 +160,9 @@ input.in,select.in{width:100%;min-height:48px;border:2px solid var(--line);borde
 .exban{display:flex;align-items:center;gap:14px;margin-top:16px;text-decoration:none;color:inherit;background:light-dark(#fff1e6,#3a2a22);flex-wrap:wrap}
 .btn[disabled]{opacity:.5}
 .chsel{gap:8px;align-items:center;flex-wrap:nowrap}.chsel select{min-height:40px;padding:6px 10px;font-size:15px;border-radius:12px}.chsel select:first-of-type{flex:0 1 38%}.chsel select:last-of-type{flex:1 1 62%}
+.freebox{margin-top:14px;padding:12px 14px;border-radius:16px;background:light-dark(#efe9ff,#2a2548);text-align:left;display:grid;gap:6px}.freebox small{color:var(--mut);display:block}.freebox .btn{margin-top:4px}
+.fbar{height:10px;border-radius:99px;background:var(--chip);overflow:hidden}.fbar i{display:block;height:100%;background:var(--teal);transition:width .3s}
+#exam,.top+.freebox{margin-bottom:14px}
 .m .play{margin-top:8px;background:var(--teal);color:#fff;border-radius:99px;padding:6px 14px;font-weight:800;min-height:40px}
 .bar{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line);align-items:center}
 .bar input{flex:1;min-height:46px;border:2px solid var(--line);border-radius:99px;padding:0 16px;background:var(--card);font-size:16px}
@@ -461,7 +464,34 @@ const backendSample=async()=>{try{const r=await fetch('/api/ai',{method:'GET',ca
   const j=await r.json().catch(()=>({}));if(!r.ok)throw{code:j.code==='no_key'?'not_granted':j.code||'error'};
   if(opts.onText&&j.text)opts.onText({text:j.text,delta:j.text});return{text:j.text||'',truncated:!!j.truncated}};
  s.limits=async()=>({images:true});return s};
-const useCap=async n=>{if(!/claude\.ai$|claudeusercontent|claude\.site/.test(location.hostname)&&!(window.claude&&window.claude.use)){await new Promise(r=>setTimeout(r,300));if(!(window.claude&&window.claude.use))return n==='sample'?backendSample():null}
+/* FREE MODE: a small open-source AI (Qwen2.5-1.5B via WebLLM) runs inside the visitor's own browser.
+   No API key, no cost, and the child's questions never leave the device. Needs WebGPU (recent Chrome/Edge). */
+const FREE={state:'off',engine:null,pct:0,text:'',err:''};
+const FREE_MODEL='Qwen2.5-1.5B-Instruct-q4f16_1-MLC',FREE_LIB='https://esm.run/@mlc-ai/web-llm@0.2.89';
+const freeSupported=async()=>{try{return !!(navigator.gpu&&await navigator.gpu.requestAdapter())}catch(e){return false}};
+const startFree=async()=>{if(FREE.state==='loading'||FREE.state==='ready')return;
+ if(!await freeSupported()){FREE.state='unsupported';paintFree();return}
+ FREE.state='loading';FREE.pct=0;FREE.text='Starting…';paintFree();
+ try{const webllm=await import(FREE_LIB);
+  FREE.engine=await webllm.CreateMLCEngine(FREE_MODEL,{initProgressCallback:p=>{FREE.pct=Math.round((p.progress||0)*100);FREE.text=String(p.text||'').slice(0,120);paintFree()}});
+  FREE.state='ready';try{localStorage.setItem('bbFreeOn','1')}catch(e){}}
+ catch(e){FREE.state='error';FREE.err=/fetch|network|Failed/i.test(String(e))?'Download failed – check the internet connection and try again.':'This device could not start the free AI teacher ('+String(e&&e.message||e).slice(0,100)+').'}
+ paintFree();paintSvc();drawChat()};
+const freeSample=async(input,opts={})=>{if(FREE.state!=='ready')throw{code:'needs_download'};if(opts.images&&opts.images.length)throw{code:'no_images'};
+ const messages=typeof input==='string'?[{role:'user',content:input}]:input;
+ const onAbort=()=>{try{FREE.engine.interruptGenerate()}catch(e){}};if(opts.signal)opts.signal.addEventListener('abort',onAbort);
+ try{const r=await FREE.engine.chat.completions.create({messages:[{role:'system',content:'You are a kind, careful school teacher for Indian children. Answer correctly, simply and safely for the student\'s class. If you are not sure, say so honestly.'},...messages],max_tokens:opts.modelTier==='complex'?2500:opts.modelTier==='default'?1500:700,temperature:0.3});
+  if(opts.signal&&opts.signal.aborted)throw{name:'AbortError'};const text=r.choices[0].message.content||'';if(opts.onText)opts.onText({text,delta:text});return{text,truncated:r.choices[0].finish_reason==='length'}}
+ finally{if(opts.signal)opts.signal.removeEventListener('abort',onAbort)}};
+freeSample.limits=async()=>({images:false});freeSample.free=true;
+const freeBox=()=>{if(!(SVC.ai&&SVC.ai.free))return'<div id="freebox" hidden></div>';const s=FREE.state;return`<div class="freebox" id="freebox">${
+ s==='ready'?'<b>🧠 Free mini AI teacher is on</b><small>Runs on this device – free, private. It is small, so it can make mistakes and works best in English. Photo reading is not available in free mode.</small>'
+ :s==='loading'?`<b>🧠 Getting the free AI teacher ready… ${FREE.pct}%</b><div class="fbar"><i style="width:${FREE.pct}%"></i></div><small>${esc(FREE.text)}</small><small>First time only: about 1 GB download. Keep this page open.</small>`
+ :s==='unsupported'?'<b>🧠 Free AI teacher can\'t run on this device</b><small>It needs a recent computer or phone with WebGPU (latest Chrome or Edge). Quizzes and other pages still work.</small>'
+ :s==='error'?`<b>🧠 Free AI teacher didn't start</b><small>${esc(FREE.err)}</small><button class="btn t" data-freeon>Try again</button>`
+ :'<b>🧠 Free AI teacher</b><small>Runs inside your browser – no cost, and questions stay on this device. First time downloads about 1 GB (use Wi-Fi). Works best on a computer with the latest Chrome.</small><button class="btn t" data-freeon>Turn on free AI teacher</button>'}</div>`};
+const paintFree=()=>{document.querySelectorAll('#freebox').forEach(el=>{el.outerHTML=freeBox()})};
+const useCap=async n=>{if(!/claude\.ai$|claudeusercontent|claude\.site/.test(location.hostname)&&!(window.claude&&window.claude.use)){await new Promise(r=>setTimeout(r,300));if(!(window.claude&&window.claude.use)){if(n!=='sample')return null;const b=await backendSample();if(b)return b;try{if(localStorage.getItem('bbFreeOn')==='1')setTimeout(startFree,500)}catch(e){}return freeSample}}
  for(let i=0;i<30&&!(window.claude&&window.claude.use);i++)await new Promise(r=>setTimeout(r,100));
  try{return (await window.claude.use(n))??null}catch(e){return null}};
 let STATE='idle',LISTEN=false,DICT='',PARTIAL='',MICDENIED=false,BUSY=false,CTRL=null,PHOTO=null,SPEAK_ID=0,TTS_OFF=false,MSG='';
@@ -473,7 +503,7 @@ const svcReady=Promise.all([useCap('sample'),useCap('tts'),useCap('dictation')])
   d.onFinal(({text})=>{if(text)DICT=(DICT?DICT+' ':'')+text.trim();PARTIAL='';showDict()});
   d.onState(({state,reason})=>{if(REC)return;LISTEN=state==='listening';if(!LISTEN){PARTIAL='';showDict();if(reason==='hidden')status('🎤 Recording stopped because the page was hidden.');}
    setAv(LISTEN?'listening':(BUSY?'thinking':'idle'));paintCtl()})}
- paintSvc();paintCtl();drawChat();
+ paintSvc();paintCtl();drawChat();paintFree();
 });
 
 /* one chat per student profile – never mixed */
@@ -492,7 +522,7 @@ const status=(t,kind)=>{MSG=t||'';const el=$('#roomMsg');if(el){el.textContent=M
 const paintSvc=()=>{const el=$('#svc');if(!el)return;const row=(ok,name,txt)=>`<li class="${ok?'ok':'no'}"><b>${ok?'✓':'✕'} ${name}</b><small>${txt}</small></li>`;
  if(SVC.ai===undefined||DEV_VOICES===null){el.innerHTML='<li><small>Checking this device…</small></li>';return}
  const vp=voicePlan(),mp=micPlan();
- el.innerHTML=row(!!SVC.ai,'AI teacher',SVC.ai?'Connected':'Setup required')+
+ el.innerHTML=row(!!SVC.ai&&(!SVC.ai.free||FREE.state==='ready'),'AI teacher',!SVC.ai?'Setup required':SVC.ai.free?(FREE.state==='ready'?'Free mini AI on this device':'Free mini AI – turn it on below'):'Connected')+
   row(vp!=='none','Teacher voice',vp==='claude'?'Claude voice':vp==='device'?`This device's ${esc(devVoice(S.lang).lang)} voice`:DEV_VOICES.length?`No ${esc(S.lang)} voice on this device – text only`:'Not available in this view – text only')+
   row(mp==='claude'||mp==='browser','Voice input',mp==='claude'?'English (Claude)':mp==='browser'?`${esc(S.lang)} (this browser)`:mp==='claude-en'?`English only – not ${esc(S.lang)}`:'Not available in this view')+
   row(!!(SVC.ai&&SVC.img),'Photo reading',SVC.ai&&SVC.img?'Available':'Not available here')+
@@ -515,7 +545,7 @@ P.learn=()=>`<div class="top"><div><h1>AI Learning Room</h1><p>Ask me anything �
  <div class="vrow"><button class="btn t" id="playBtn" data-playlast title="Play the latest answer">▶ Play</button><button class="btn stop" id="stopBtn" data-stop>⏹ STOP</button></div>
  <small class="hint">Play reads the latest answer aloud. STOP ends the voice, the microphone and any answer being prepared.</small>
  <div class="spd"><b>Voice speed</b><div class="chips" data-group="speed">${['Slow','Normal','Fast'].map(l=>`<button class="chip ${S.speed===l?'on':''}" data-v="${l}">${l}</button>`).join('')}</div></div>
- <ul class="svc" id="svc"></ul></div></aside>
+ <ul class="svc" id="svc"></ul>${freeBox()}</div></aside>
 <section class="card chat"><div class="ctx chsel"><label for="rSub">📘</label><select id="rSub" class="in">${subjectsFor(clsNum(S.cls)).map(s=>`<option ${s===roomSub()?'selected':''}>${esc(s)}</option>`).join('')}</select><select id="rCh" class="in"><option value="">${bookOf(roomSub(),'2026-27')?'Choose today\'s chapter…':'Chapter not listed – I\'ll send a photo'}</option>${(bookOf(roomSub(),'2026-27')?.ch||[]).map((c,i)=>`<option value="${esc(c)}" ${c===roomCh()?'selected':''}>${i+1}. ${esc(c)}</option>`).join('')}</select></div><div class="ctx" aria-label="Learning for"><span>👤 ${esc(S.name)}</span><span>🎒 ${esc(S.cls)}</span><span>🏫 ${esc(S.board)}</span><span>🌐 ${esc(S.lang)}</span><span>🤖 ${esc(tName())}</span><a href="#profile-settings">Change</a></div>
 <div class="msgs" id="msgs" aria-live="polite"></div>
 <div class="roommsg" id="roomMsg" role="status" hidden></div>
@@ -575,6 +605,7 @@ const ask=async(text,photo)=>{if(BUSY)return;const arr=chat(),prof=JSON.parse(JS
  catch(e){const i=arr.indexOf(reply);if(i>-1)arr.splice(i,1);msg.skip=1;
   if(e&&e.name==='AbortError')arr.push({kind:'err',t:'⏹ Stopped. This question was not answered.'});
   else if(e&&e.code==='not_granted'){SVC.ai=null;arr.push({kind:'sys',t:SETUP})}
+  else if(e&&e.code==='needs_download')arr.push({kind:'sys',t:FREE.state==='unsupported'?'🧠 The free AI teacher can\'t run on this device. Please try a computer with the latest Chrome.':FREE.state==='loading'?'🧠 The free AI teacher is still getting ready ('+FREE.pct+'%). Please ask again in a moment.':'🧠 Tap "Turn on free AI teacher" (on the left) first. It is free; the first time it downloads about 1 GB.'})
   else arr.push({kind:'err',t:e&&e.code==='rate_limited'?'The AI teacher is busy right now. Please wait a minute and try again.':'Something went wrong reaching the AI teacher. Please try again.'})}
  done()};
 
@@ -765,7 +796,7 @@ const generate=async()=>{const b=bookFor();if(!b){EX.err='Please add your textbo
   if(!qs.length){EX.step='setup';EX.err='No questions passed the answer check. Please try again.';return paintEx()}
   qs.forEach((q,i)=>q.n=i+1);
   Object.assign(EX,{qs,removed,note:g.note||'',ans:{},idx:0,res:null,step:'practice',t0:Date.now(),meta:{book:b.book,ed:b.ed,verified:b.verified,ch:EX.ch==='__all'?'All chapters':EX.ch,sec:EX.sec,year:EX.year,sub:EX.sub}});paintEx();window.scrollTo(0,0)}
- catch(e){EX.step='setup';EX.err=e&&e.code==='no_ai'?SETUP:e&&e.code==='rate_limited'?'The AI is busy. Please wait a minute and try again.':e&&e.code==='truncated'?'That paper was too long to finish. Please choose a smaller paper size.':e&&e.code==='not_granted'?SETUP:'Something went wrong while making the questions (network or AI error). Please try again.';paintEx()}};
+ catch(e){EX.step='setup';EX.err=e&&e.code==='needs_download'?'🧠 Please turn on the free AI teacher above first (one-time download).':e&&e.code==='no_images'?'📷 Chapter photos can\'t be read in free mode. Remove the photos and try again.':e&&e.code==='no_ai'?SETUP:e&&e.code==='rate_limited'?'The AI is busy. Please wait a minute and try again.':e&&e.code==='truncated'?'That paper was too long to finish. Please choose a smaller paper size.':e&&e.code==='not_granted'?SETUP:'Something went wrong while making the questions (network or AI error). Please try again.';paintEx()}};
 
 const submit=async()=>{const qs=EX.qs;EX.step='marking';paintEx();
  const res={};let subj=[];
@@ -855,8 +886,8 @@ const readBookPhoto=async f=>{EX.err='';try{const bm=await createImageBitmap(f),
 const shrink=async(f,max)=>{const bm=await createImageBitmap(f),k=Math.min(1,max/Math.max(bm.width,bm.height)),c=document.createElement('canvas');c.width=Math.round(bm.width*k);c.height=Math.round(bm.height*k);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);return await new Promise(r=>c.toBlob(r,'image/jpeg',.88))};
 const addPages=async fs=>{EX.err='';for(const f of fs.slice(0,3-EX.pages.length)){if(!/^image\//.test(f.type))continue;try{EX.pages.push(await shrink(f,1800))}catch(e){EX.err='📷 One photo could not be opened. Please use JPG or PNG.'}}
  await svcReady;if(EX.pages.length&&!(SVC.ai&&SVC.img))EX.err='📷 Photo reading is not available in this view, so chapter photos cannot be used here.';paintEx()};
-P['exam-prep']=()=>`<div class="top"><div><h1>Smart Exam Preparation</h1><p>Practice made for your class, board, textbook and chapter.</p></div>${back()}</div><div id="exam"></div>`;
-const examClick=t=>{const d=t.dataset;
+P['exam-prep']=()=>`<div class="top"><div><h1>Smart Exam Preparation</h1><p>Practice made for your class, board, textbook and chapter.</p></div>${back()}</div>${freeBox()}<div id="exam"></div>`;
+const examClick=t=>{const d=t.dataset;if(d.freeon!==undefined){startFree();return true}
  if(d.ex){const v=d.val;if(d.ex==='sec'){EX.sec=v;if(v==='model')EX.ch='__all';if(v!=='model'&&EX.ch==='__all')EX.ch=''}else if(d.ex==='count')EX.count=+v;else EX[d.ex]=v;EX.err='';paintEx();return true}
  if(d.exGo!==undefined){generate();return true}
  if(d.exOkbook!==undefined){setConfirmed(EX.sub,true);EX.err='';paintEx();return true}
@@ -914,6 +945,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('button,a');if(!t
  if(d.goto)location.hash=d.goto;
  if(d.toast)toast(d.toast);
  if(d.say){const c=chat()[+d.say];if(c)speak(c.t)}
+ if(d.freeon!==undefined)startFree();
  if(d.stop!==undefined)stopAll();
  if(d.playlast!==undefined){const last=[...chat()].reverse().find(c=>c.u===0&&!c.kind&&!c.live);if(last)speak(last.t);else status('No answer to play yet – ask a question first.')}
  if(d.micstop!==undefined)stopMic();
